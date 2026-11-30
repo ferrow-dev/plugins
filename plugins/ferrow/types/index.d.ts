@@ -30,7 +30,7 @@ export type FerrowUsage = {
   turns: number
 }
 
-export type FerrowReported = { tokens_in: number; tokens_out: number; cost_cents: number }
+export type FerrowReported = { tokens_in: number; tokens_cached: number; tokens_out: number; cost_cents: number }
 
 export type FerrowWatchman = 'on' | 'off'
 

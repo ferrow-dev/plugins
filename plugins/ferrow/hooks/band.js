@@ -527,15 +527,20 @@ export function addUsage(total, usage) {
 
 export function sessionUsage(total) {
   const t = { ...NO_USAGE, ...total }
-  const body = { tokens_in: t.input + t.cacheRead + t.cacheWrite, tokens_out: t.output }
+  // Cache reads apart: they repeat on every model step (FERR-85, DEC-12).
+  const body = { tokens_in: t.input + t.cacheWrite, tokens_cached: t.cacheRead, tokens_out: t.output }
   if (!t.priceUnknown) body.cost_cents = Math.round(t.micros / 10000)
   return body
 }
 
 export function usageReport(total, sent) {
   const now = sessionUsage(total)
-  const before = { tokens_in: 0, tokens_out: 0, cost_cents: 0, ...sent }
-  const body = { tokens_in: now.tokens_in - before.tokens_in, tokens_out: now.tokens_out - before.tokens_out }
+  const before = { tokens_in: 0, tokens_cached: 0, tokens_out: 0, cost_cents: 0, ...sent }
+  const body = {
+    tokens_in: now.tokens_in - before.tokens_in,
+    tokens_cached: now.tokens_cached - before.tokens_cached,
+    tokens_out: now.tokens_out - before.tokens_out,
+  }
   if (now.cost_cents !== undefined) body.cost_cents = Math.max(0, now.cost_cents - before.cost_cents)
   if (total?.model) body.model = total.model
   if (total?.turns) body.turn = total.turns
@@ -551,7 +556,8 @@ function count(n) {
 export function usageLine(total) {
   const t = { ...NO_USAGE, ...total }
   if (t.input + t.output + t.cacheRead + t.cacheWrite === 0) return null
-  const tokens = `${count(t.input + t.cacheRead + t.cacheWrite)} in / ${count(t.output)} out`
+  const cached = t.cacheRead > 0 ? ` (+${count(t.cacheRead)} cached)` : ''
+  const tokens = `${count(t.input + t.cacheWrite)} in${cached} / ${count(t.output)} out`
   if (t.priceUnknown) return `${tokens} · price unknown`
   return `${tokens} · $${(t.micros / 1e6).toFixed(2)}`
 }

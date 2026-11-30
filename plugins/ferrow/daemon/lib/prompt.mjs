@@ -138,7 +138,8 @@ export function summaryComment({ backend, outcome, worktree, finished, home, pus
     }
   }
   if (outcome.tokensIn || outcome.tokensOut || typeof outcome.costUsd === 'number') {
-    facts.push(`- Usage: ${tokens(outcome.tokensIn ?? 0)} in / ${tokens(outcome.tokensOut ?? 0)} out${money(outcome.costUsd)}.`)
+    const cached = outcome.tokensCached ? ` (+${tokens(outcome.tokensCached)} cached)` : ''
+    facts.push(`- Usage: ${tokens(outcome.tokensIn ?? 0)} in${cached} / ${tokens(outcome.tokensOut ?? 0)} out${money(outcome.costUsd)}.`)
   }
   if (facts.length > 0) lines.push(facts.join('\n'))
   return lines.join('\n\n')

@@ -160,7 +160,7 @@ option. The watchman the same way: the option `watchman` (default `off`) or
   - adds up the session's **cost** and reports it every tenth turn and when
     the session ends;
   - prints `ferrow: <session> · inbox N · lease <item> · N open obligations ·
-    206k in / 1k out · $0.09` under each turn, from local state only;
+    6k in (+200k cached) / 1k out · $0.09` under each turn, from local state only;
   - adds `Ferrow: <ITEM-KEY>` to the commit attribution while an item is
     claimed, and nothing else;
   - polls `GET ${FERROW_URL}/agent/inbox?wait=25` in interactive sessions once
@@ -285,7 +285,9 @@ from a small table of Anthropic first-party prices (`hooks/band.js`; a model
 not in it shows `price unknown`). Every tenth turn the mod sends what was
 added since its last report, with the turn number and the last model, to
 `POST /agent/sessions/{id}/usage`. When the session ends it sets the totals —
-`tokens_in`, `tokens_out` and `cost_cents` (no cost when a price was unknown)
+`tokens_in` (fresh input and cache writes), `tokens_cached` (cache reads,
+counted apart since they repeat on every step), `tokens_out` and `cost_cents`
+(no cost when a price was unknown)
 — with `PATCH /agent/sessions/{id}`, before the `SessionEnd` hook closes it;
 the session's notes are left as they are. On a machine with managed settings
 this happens only where the managed file sets `prependPlugins` (see Close

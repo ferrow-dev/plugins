@@ -87,7 +87,7 @@ export function createDaemon({
         .rest('PATCH', `/agent/sessions/${encodeURIComponent(session)}`, {
           state: outcome.ok ? 'ended' : 'failed',
           ...(typeof outcome.summary === 'string' ? { summary: outcome.summary } : {}),
-          ...(outcome.tokensIn !== undefined ? { tokens_in: outcome.tokensIn, tokens_out: outcome.tokensOut ?? 0 } : {}),
+          ...(outcome.tokensIn !== undefined ? { tokens_in: outcome.tokensIn, tokens_cached: outcome.tokensCached ?? 0, tokens_out: outcome.tokensOut ?? 0 } : {}),
           ...(typeof outcome.costUsd === 'number' ? { cost_cents: Math.round(outcome.costUsd * 100) } : {}),
         })
         .catch(error => {

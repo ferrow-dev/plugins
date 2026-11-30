@@ -17,7 +17,7 @@ export function codexArgs({ cwd, thread, yolo = false, model, network = false })
 }
 
 export function codexReader() {
-  const out = { thread: null, ok: false, text: '', error: null, tokensIn: 0, tokensOut: 0, turns: 0 }
+  const out = { thread: null, ok: false, text: '', error: null, tokensIn: 0, tokensCached: 0, tokensOut: 0, turns: 0 }
   function read(line) {
     let event
     try {
@@ -36,7 +36,10 @@ export function codexReader() {
         out.ok = true
         out.error = null
         out.turns += 1
-        out.tokensIn += event.usage?.input_tokens ?? 0
+        // Codex counts cached input inside input_tokens.
+        const cached = event.usage?.cached_input_tokens ?? 0
+        out.tokensIn += Math.max(0, (event.usage?.input_tokens ?? 0) - cached)
+        out.tokensCached += cached
         out.tokensOut += event.usage?.output_tokens ?? 0
         return null
       case 'turn.failed':
@@ -90,7 +93,7 @@ export function codexBackend({ spawn = nodeSpawn, bin = 'codex', yolo = false, m
           signal?.removeEventListener('abort', kill)
           await Promise.all(pending)
           const out = reader.result()
-          const base = { text: out.text, tokensIn: out.tokensIn, tokensOut: out.tokensOut, clientSession: out.thread ?? clientSession }
+          const base = { text: out.text, tokensIn: out.tokensIn, tokensCached: out.tokensCached, tokensOut: out.tokensOut, clientSession: out.thread ?? clientSession }
           if (signal?.aborted) return resolve({ ...base, ok: false, interrupted: true, error: 'interrupted' })
           if (spawnError) return resolve({ ...base, ok: false, error: `${bin}: ${spawnError.message}` })
           if (code !== 0 || !out.ok) {

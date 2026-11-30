@@ -26,21 +26,24 @@ export function claudeOptions({ cwd, system, clientSession, resume, pluginDir, m
   }
 }
 
+/** Fresh input (cache writes with it), cache reads apart, output (FERR-85). */
 export function usageOf(result) {
   const models = Object.values(result?.modelUsage ?? {})
   if (models.length === 0) {
     const u = result?.usage ?? {}
     return {
-      tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+      tokensIn: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+      tokensCached: u.cache_read_input_tokens ?? 0,
       tokensOut: u.output_tokens ?? 0,
     }
   }
   return models.reduce(
     (sum, m) => ({
-      tokensIn: sum.tokensIn + (m.inputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0),
+      tokensIn: sum.tokensIn + (m.inputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0),
+      tokensCached: sum.tokensCached + (m.cacheReadInputTokens ?? 0),
       tokensOut: sum.tokensOut + (m.outputTokens ?? 0),
     }),
-    { tokensIn: 0, tokensOut: 0 },
+    { tokensIn: 0, tokensCached: 0, tokensOut: 0 },
   )
 }
 
