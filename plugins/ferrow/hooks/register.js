@@ -4,13 +4,18 @@ import {
   applyPrompt,
   bandModel,
   briefing,
+  completedState,
   connectLine,
   inboxList,
+  inboxRows,
+  KEY_TOKEN,
+  keySuggestions,
   liveObligations,
   stopObligations,
   mapReport,
   mergeWatch,
   NO_USAGE,
+  obligationRows,
   obligationsList,
   packAsOf,
   parseWatch,
@@ -53,6 +58,7 @@ const SUGGESTIONS = { plugin: 'ferrow', key: 'suggestions' }
 const CONNECTING = { plugin: 'ferrow', key: 'connecting' }
 
 const FERROW_TOOL = /^mcp__(plugin_ferrow_)?ferrow__/
+const MOVE_STATE = /^mcp__(plugin_ferrow_)?ferrow__work_item_move_state$/
 export const TAKES_SESSION = [
   'context_pack',
   'decision_propose',
@@ -85,6 +91,12 @@ const CLAIMED_MAX = 10
 const PACK_LINES = 40
 const MIN_WAIVE = 10
 const REPORT_TURNS = 10
+/** How long a headless turn waits for the watchman's fork before it ends (FERR-9). */
+const WATCH_WAIT_MS = 45000
+/** How long a project's states and a key's search answer are kept. */
+const STATES_MS = 300000
+const KEYS_MS = 60000
+const KEYS_MAX = 50
 const NOT_CONNECTED = 'not connected (/ferrow:connect)'
 
 export function toolName(tool) {
@@ -167,6 +179,10 @@ const mod = {
   usage: Promise.resolve(),
   watching: Promise.resolve(),
   takes: new Set(TAKES_SESSION),
+  /** `workspace/project` → `{ at, states }` (the completed gate). */
+  states: new Map(),
+  /** A typed key, upper case → `{ at, rows }` (the prompt box's typeahead). */
+  keys: new Map(),
 }
 
 export function sessionTools(list) {
@@ -341,7 +357,13 @@ async function poll($) {
     if (mode === 'ask') {
       const pending = (await $.state.get(PENDING)).value ?? []
       await $.state.set(PENDING, [...pending, ...fresh.map(row => row.id)])
-      $.ui.toast(mod.lang === 'tr' ? `Ferrow: ${fresh.length} yeni bildirim · b: başla` : `Ferrow: ${fresh.length} new · b: start`)
+      const text = mod.lang === 'tr' ? `Ferrow: ${fresh.length} yeni bildirim · b: başla` : `Ferrow: ${fresh.length} new · b: start`
+      $.ui.toast(text)
+      // A person who looked away: their own notification channel, where the
+      // build has one (2.1.295) and a surface raises it.
+      try {
+        await $.ui.notify(text, { title: 'Ferrow', key: 'inbox' })
+      } catch {}
       return
     }
     await $.prompt.submit({ text: inboxPrompt(fresh) })
@@ -426,6 +448,7 @@ async function bandState($) {
 async function briefState($) {
   return {
     session: (await $.state.get(SESSION)).value ?? null,
+    client: await $.session.id().catch(() => null),
     obligations: (await $.state.get(OBLIGATIONS)).value ?? [],
     inbox: (await $.state.get(INBOX)).value ?? [],
     lease: (await $.state.get(LEASE)).value ?? null,
@@ -608,6 +631,13 @@ async function watch($, turnId) {
   await $.state.set(WATCH, mergeWatch((await $.state.get(WATCH)).value, left))
 }
 
+/** Waits for `work`, at most `ms`; the timer stops with it. */
+async function bounded($, work, ms) {
+  const stop = new AbortController()
+  await Promise.race([work, $.clock.sleep(ms, { signal: stop.signal }).catch(() => {})])
+  stop.abort()
+}
+
 async function postEvidence($, session, body) {
   try {
     const res = await $.http.fetch(`${mod.url}/agent/evidence`, {
@@ -633,6 +663,42 @@ async function writeWatch($, found) {
     if (!(await postEvidence($, session, body))) left.confirms.push(confirm)
   }
   return left
+}
+
+async function ackRow($, row) {
+  await mcp($, 'inbox_ack', { notification_id: row.id })
+  const rows = (await $.state.get(INBOX)).value ?? []
+  await setRows($, rows.filter(one => one.id !== row.id))
+}
+
+async function satisfy($, one) {
+  const ws = encodeURIComponent(await workspace($))
+  await rest($, 'POST', `/api/v1/workspaces/${ws}/obligations/${one.id}/satisfy`, {})
+  await refreshObligations($, true)
+}
+
+/** A project's states, kept for a while: the gate asks on every move. */
+async function projectStates($, ws, project) {
+  const key = `${ws}/${project}`
+  const now = await $.clock.now()
+  const kept = mod.states.get(key)
+  if (kept && now - kept.at < STATES_MS) return kept.states
+  const { json } = await mcp($, 'project_states', { workspace: ws, project })
+  const states = Array.isArray(json) ? json : []
+  mod.states.set(key, { at: now, states })
+  return states
+}
+
+async function keyRows($, token) {
+  const typed = token.toUpperCase()
+  const now = await $.clock.now()
+  const kept = mod.keys.get(typed)
+  if (kept && now - kept.at < KEYS_MS) return kept.rows
+  const { json } = await mcp($, 'work_item_search', { workspace: await workspace($), query: typed, limit: 20 })
+  const rows = keySuggestions(typed, json)
+  if (mod.keys.size >= KEYS_MAX) mod.keys.clear()
+  mod.keys.set(typed, { at: now, rows })
+  return rows
 }
 
 async function waive($, obligations, reason) {
@@ -873,6 +939,8 @@ export function register(on, options = {}) {
   mod.refreshing = false
   mod.lastCheck = 0
   mod.takes = new Set(TAKES_SESSION)
+  mod.states = new Map()
+  mod.keys = new Map()
   mod.wake = WAKES.includes(options.wake) ? options.wake : 'ask'
   mod.watchman = WATCHMEN.includes(options.watchman) ? options.watchman : 'off'
 
@@ -892,6 +960,9 @@ export function register(on, options = {}) {
   }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
+    // Subagents' and teammates' turns are heard here too (Claude Code 2.1.299):
+    // the record and `busy` are the main loop's alone.
+    if (e.agentId !== undefined) return next(e)
     await $.state.set(BUSY, true)
     await $.state.set(TURN, { id: e.turnId ?? null, ferrow: false, paths: [] })
     return next(e)
@@ -982,7 +1053,12 @@ export function register(on, options = {}) {
     await $.state.set(BUSY, false)
     const session = (await $.state.get(SESSION)).value ?? null
     if (!session) return r
-    if (!e.isAborted) mod.watching = watch($, e.turnId).catch(() => {})
+    if (!e.isAborted) {
+      mod.watching = watch($, e.turnId).catch(() => {})
+      // Under -p and the SDK the process ends with the turn, and an unawaited
+      // fork's evidence with it; session.end's 1.5 s is too short for a fork.
+      if (!mod.interactive) await bounded($, mod.watching, WATCH_WAIT_MS)
+    }
     const counted = (await $.state.get(USAGE)).value ?? NO_USAGE
     const usage = { ...counted, turns: (counted.turns ?? 0) + 1 }
     await $.state.set(USAGE, usage)
@@ -991,6 +1067,25 @@ export function register(on, options = {}) {
     const lease = (await $.state.get(LEASE)).value ?? null
     const obligations = ((await $.state.get(OBLIGATIONS)).value ?? []).length
     return { ...r, text: statusLine(session, inbox, lease, obligations, usageLine(usage)) }
+  }).catch(($, e, next) => next(e))
+
+  // An agent never moves an item to a completed state by itself (the skill's
+  // rule): the move is put to the person, and refused where nobody can be asked.
+  on('tool.check', { tool: MOVE_STATE }, async ($, e, next) => {
+    const r = await next(e)
+    if (r.decision === 'deny' || !mod.token) return r
+    const input = e.input ?? {}
+    if (typeof input.workspace !== 'string' || typeof input.project !== 'string') return r
+    const done = completedState(await projectStates($, input.workspace, input.project), input.state)
+    if (!done) return r
+    return { ...r, decision: 'ask', reason: words(mod.lang).completing(done.name) }
+  }).catch(($, e, next) => next(e))
+
+  on('prompt.autocomplete', { token: KEY_TOKEN }, async ($, e, next) => {
+    const r = await next(e)
+    if (!mod.token) return r
+    const rows = await keyRows($, e.token)
+    return rows.length ? { ...r, suggestions: [...(r?.suggestions ?? []), ...rows] } : r
   }).catch(($, e, next) => next(e))
 
   on('attribution.text', { kind: 'commit' }, async ($, e, next) => {
@@ -1031,23 +1126,35 @@ export function register(on, options = {}) {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const view = (await $.state.get(VIEW)).value ?? 'obligations'
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const w = words(mod.lang)
+    const failed = error => void $.ui.toast(`ferrow: ${error?.message ?? 'failed'}`)
+    // A row with its one action beside it: the text, then a button.
+    const acted = (text, key, label, act) =>
+      Box({
+        flexDirection: 'row',
+        gap: 2,
+        children: [Text({ children: text }), Button({ key, label, plain: true, onPress: () => act().catch(failed) })],
+      })
     const lines = []
     if (view === 'inbox') {
       const rows = (await $.state.get(INBOX)).value ?? []
-      lines.push(inboxList(rows, mod.lang))
+      if (rows.length === 0) lines.push(inboxList(rows, mod.lang))
+      inboxRows(rows).forEach((text, i) => lines.push(acted(text, `ack-${rows[i].id}`, w.buttons.ack, () => ackRow($, rows[i]))))
       for (const row of rows.filter(one => one.read)) lines.push(`↻ ${row.read.title} › ${row.read.excerpt || row.read.block}`)
-      lines.push(mod.lang === 'tr' ? '/ferrow:inbox ack N' : '/ferrow:inbox ack N')
+      lines.push('/ferrow:inbox ack N')
     } else if (view === 'map') {
       const found = (await $.state.get(SUGGESTIONS)).value ?? null
       if (found?.error) lines.push(`ferrow: ${found.error}`)
       if (found?.unknown?.length) lines.push(...found.unknown, '')
       lines.push(...suggestLines(found?.rows ?? [], mod.lang))
     } else {
-      lines.push(obligationsList((await $.state.get(OBLIGATIONS)).value ?? [], mod.lang))
+      const open = (await $.state.get(OBLIGATIONS)).value ?? []
+      if (open.length === 0) lines.push(obligationsList(open, mod.lang))
+      obligationRows(open).forEach((text, i) => lines.push(acted(text, `satisfy-${open[i].id}`, w.buttons.satisfy, () => satisfy($, open[i]))))
       lines.push('/ferrow:obligations satisfy N · waive N <reason>')
     }
-    return Box({ flexDirection: 'column', children: lines.map(text => Text({ children: text })) })
+    return Box({ flexDirection: 'column', children: lines.map(one => (typeof one === 'string' ? Text({ children: one }) : one)) })
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'ferrow:status' }, async $ => {
@@ -1125,8 +1232,7 @@ export function register(on, options = {}) {
     if (verb === 'ack') {
       const row = rows[Number(n) - 1]
       if (!row) return { text: `no inbox row ${n ?? ''}`.trim() }
-      await mcp($, 'inbox_ack', { notification_id: row.id })
-      await setRows($, rows.filter(one => one.id !== row.id))
+      await ackRow($, row)
       return { text: `acknowledged ${row.item ?? row.id}` }
     }
     if (verb) return { text: 'use /ferrow:inbox or /ferrow:inbox ack N' }
@@ -1149,15 +1255,15 @@ export function register(on, options = {}) {
     if (!one || !['satisfy', 'waive'].includes(verb)) {
       return { text: 'use /ferrow:obligations, satisfy N, or waive N <reason>' }
     }
-    const ws = encodeURIComponent(await workspace($))
     if (verb === 'satisfy') {
-      await rest($, 'POST', `/api/v1/workspaces/${ws}/obligations/${one.id}/satisfy`, {})
+      await satisfy($, one)
     } else {
       const reason = said.join(' ').trim()
       if (reason.length < MIN_WAIVE) return { text: `a waive needs a reason of ${MIN_WAIVE} characters at least` }
+      const ws = encodeURIComponent(await workspace($))
       await rest($, 'POST', `/api/v1/workspaces/${ws}/obligations/${one.id}/waive`, { reason })
+      await refreshObligations($, true)
     }
-    await refreshObligations($, true)
     return { text: `${verb === 'satisfy' ? 'satisfied' : 'waived'} ${one.label}` }
   }).catch(() => ({ text: 'obligations unavailable' }))
 

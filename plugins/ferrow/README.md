@@ -11,8 +11,9 @@ works the inbox with nobody at the keyboard. Claude Routines:
 [ferrow-dev/plugins](https://github.com/ferrow-dev/plugins), or
 `plugin/ferrow` in the Ferrow repository.
 
-Needs Claude Code 2.1.287 or later for the mod; the MCP server, skill and
-hooks work on any version with plugin support.
+Needs Claude Code 2.1.295 or later for the mod (`engines` in `plugin.json`
+says so, which Claude Code honours from 2.1.323); last checked on 2.1.332.
+The MCP server, skill and hooks need no mod.
 
 ## Install
 
@@ -127,11 +128,30 @@ option. The watchman the same way: the option `watchman` (default `off`) or
     `micro_question_propose`, `obligations_list`, `session_reads_list`, `wiki_confirm_block`,
     `wiki_flag_stale`, `wiki_page_get`, `wiki_page_write`, `wiki_suggest`,
     `wiki_suggestions_list`); never to a tool without one, as the schemas
-    refuse unknown arguments;
+    refuse unknown arguments. Each of these rewrites costs a round in auto
+    mode, which refuses a call a hook changed after its review and has the
+    model send it again (seen on 2.1.332, FERR-84); so the per-turn context
+    block names the `session_begin` arguments and the session id, the skill
+    says to pass them, and a call sent that way goes out as it came;
   - keeps the lease and its expiry from `item_claim`, the last inbox rows,
     and the open obligations (MCP `obligations_list` for the session and the
     leased item: after each Ferrow tool call, after each `Edit` or `Write`, and every 30 s);
   - draws the **band** (below), opens the **pane**, answers the **commands**;
+    in the pane each inbox row has an `ack` button and each obligation a
+    `satisfy` button, the same as `/ferrow:inbox ack N` and
+    `/ferrow:obligations satisfy N`;
+  - puts `work_item_move_state` to a completed state to the person
+    (`tool.check` answers `ask` with the state's name; a rule's deny stands),
+    so it is refused where nobody can be asked (`-p`, the daemon): an agent
+    never completes an item by itself. The person's own `ferrow-user`
+    connector is not asked about. Ferrow unreachable: the verdict beneath;
+  - adds the work items whose key begins with a typed key (`FERR-8`) to the
+    prompt box's typeahead, from the workspace's search, one search a key a
+    minute;
+  - under `wake=ask`, raises new inbox rows through your own notification
+    channel too (`$.ui.notify`), beside the toast;
+  - follows the main loop alone: a subagent's or teammate's `turn.start`
+    (heard since 2.1.299) changes neither the turn's record nor `busy`;
   - asks before a stop with obligations open (**close gate**, below);
   - attaches the **per-turn briefing** to each prompt (below);
   - with the **watchman** on, reviews each turn that touched Ferrow (below)
@@ -228,7 +248,13 @@ written for the session with `POST ${FERROW_URL}/agent/evidence` (a flag
 with its reason, a confirmation with the note `watchman`); what Ferrow does
 not take (an error, Ferrow away) waits in the band behind `f`, which asks
 the model to make those calls itself. A fork that fails or answers something unreadable
-queues nothing and never holds the turn. Its tokens count in the session's
+queues nothing. In an interactive session the fork never holds the turn. Under
+`claude -p` and the Agent SDK (the daemon) the process ends with the turn, so
+`turn.complete` waits for the fork, 45 s at most, and its evidence is written
+before the run ends (FERR-9; measured 28 Oct 2026, 2.1.312: `-p` exits and
+the SDK's `query()` ends only after `turn.complete` has returned, while the
+SDK's `result` message arrives before it). `session.end` cannot do this: its
+bound for every hook is 1.5 s. Its tokens count in the session's
 cost and are shown apart in `/ferrow:status`; one fork on Haiku 4.5 over a
 50k-token conversation was about $0.01, almost all of it cache reads.
 

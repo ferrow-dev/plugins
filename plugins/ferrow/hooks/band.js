@@ -18,7 +18,10 @@ const WORDS = {
       reload: 'yeniden yükle',
       apply: 'uygula',
       suggest: 'öner',
+      ack: 'tamam',
+      satisfy: 'karşıla',
     },
+    completing: state => `Öğeyi tamamlanmış bir duruma (${state}) taşımak kişinin kararıdır: ajan bunu kendi başına yapmaz.`,
     unmapped: n => `eşlenmemiş ${n} dosya`,
     map: {
       unmappedOne: path => `eşlenmemiş: ${path}`,
@@ -52,7 +55,18 @@ const WORDS = {
     inbox: n => `inbox ${n}`,
     minutes: n => `${n} min`,
     wake: { on: 'wake: on', ask: 'wake: ask', off: 'wake: off' },
-    buttons: { obligations: 'obligations', inbox: 'inbox', start: 'start', wake: 'wake', reload: 'reload', apply: 'apply', suggest: 'suggest' },
+    buttons: {
+      obligations: 'obligations',
+      inbox: 'inbox',
+      start: 'start',
+      wake: 'wake',
+      reload: 'reload',
+      apply: 'apply',
+      suggest: 'suggest',
+      ack: 'ack',
+      satisfy: 'satisfy',
+    },
+    completing: state => `Moving an item to a completed state (${state}) is a person's call: an agent does not do it by itself.`,
     unmapped: n => `${n} unmapped ${n === 1 ? 'file' : 'files'}`,
     map: {
       unmappedOne: path => `unmapped: ${path}`,
@@ -419,12 +433,17 @@ export const PROTOCOL =
 
 export function briefing(state) {
   const head = ['Ferrow context for this turn (the Ferrow mod; it changes as the work does):', PROTOCOL]
-  if (!state.session) return [...head, 'No Ferrow session yet: call session_begin first.'].join('\n')
+  if (!state.session) {
+    // The arguments the mod would set anyway: sent as they are, the call goes
+    // out unchanged, and auto mode's review covers what runs (FERR-84).
+    const how = state.client ? ` with client "claude_code", wake_method "mod" and client_session "${state.client}"` : ''
+    return [...head, `No Ferrow session yet: call session_begin first${how}.`].join('\n')
+  }
   const pack = state.pack?.item === state.lease ? state.pack?.asOf : null
   const lease = state.lease
     ? `Leased: ${state.lease}${pack ? ` · context_pack as_of ${pack}` : ' · no context_pack read yet'}${state.leaseUntil ? ` · lease until ${state.leaseUntil}` : ''}`
     : 'Leased: none'
-  const body = [lease]
+  const body = [`Session: ${state.session} · pass it as \`session\` to every Ferrow tool that takes one.`, lease]
   const obligations = state.obligations ?? []
   const reads = (state.inbox ?? []).filter(row => row.read)
   const items = [
@@ -537,16 +556,44 @@ export function usageLine(total) {
   return `${tokens} · $${(t.micros / 1e6).toFixed(2)}`
 }
 
+/** One text per open obligation, numbered as `/ferrow:obligations` counts them. */
+export function obligationRows(obligations) {
+  return obligations.map((o, i) => `${i + 1}. ${o.label} · ${o.status} · ${o.id}\n   ${o.reason}`)
+}
+
 export function obligationsList(obligations, lang) {
   if (obligations.length === 0) return lang === 'tr' ? 'Açık yükümlülük yok.' : 'No open obligations.'
-  return obligations
-    .map((o, i) => `${i + 1}. ${o.label} · ${o.status} · ${o.id}\n   ${o.reason}`)
-    .join('\n')
+  return obligationRows(obligations).join('\n')
+}
+
+/** One text per inbox row, numbered as `/ferrow:inbox ack N` counts them. */
+export function inboxRows(rows) {
+  return rows.map((row, i) => `${i + 1}. ${[row.item ?? row.kind, row.reason, row.trust].filter(Boolean).join(' · ')} · ${row.id}`)
 }
 
 export function inboxList(rows, lang) {
   if (rows.length === 0) return lang === 'tr' ? 'Inbox boş.' : 'The inbox is empty.'
-  return rows
-    .map((row, i) => `${i + 1}. ${[row.item ?? row.kind, row.reason, row.trust].filter(Boolean).join(' · ')} · ${row.id}`)
-    .join('\n')
+  return inboxRows(rows).join('\n')
+}
+
+/** A typed item key, whole or up to its number: `FERR-8`, `fer-12`. */
+export const KEY_TOKEN = /^[A-Za-z][A-Za-z0-9]{1,9}-\d+$/
+
+/** The typeahead rows for a typed key: the search's work items whose key begins with it. */
+export function keySuggestions(token, hits, max = 8) {
+  const typed = String(token).toUpperCase()
+  return (Array.isArray(hits) ? hits : [])
+    .filter(hit => hit?.kind === 'work_item' && typeof hit.key === 'string' && hit.key.toUpperCase().startsWith(typed))
+    .slice(0, max)
+    .map(hit => ({ text: hit.key, label: hit.key, description: String(hit.title ?? '').replace(/\s+/g, ' ').trim() }))
+}
+
+/** The state a `work_item_move_state` call names, by id or name, when it is a completed one. */
+export function completedState(states, named) {
+  const want = String(named ?? '').trim().toLowerCase()
+  if (!want) return null
+  const found = (Array.isArray(states) ? states : []).find(
+    one => String(one?.id ?? '').toLowerCase() === want || String(one?.name ?? '').trim().toLowerCase() === want,
+  )
+  return found?.group === 'completed' ? found : null
 }

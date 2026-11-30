@@ -23,16 +23,19 @@ Call `session_begin` once, before any other Ferrow tool:
   `/ferrow:status` answers with a session), `routine` in a Claude Routine run
   Ferrow fired (the run carries a Ferrow hand-over), else `inbox_wait`. Every
   other client: `inbox_wait`.
-- `client_session`: leave it out. The Claude plugin's mod fills it in; Codex
-  sends its thread id in `_meta`, which the server takes instead.
+- `client_session`: in Claude Code with the mod, the value the "Ferrow
+  context for this turn" block names; send `client`, `wake_method` and
+  `client_session` exactly as it gives them. Everywhere else leave it out:
+  Codex sends its thread id in `_meta`, which the server takes instead.
 
-Keep the returned `session_id`. The Claude mod adds it as `session` to
-`inbox_next`, `inbox_wait`, `item_claim` and `item_release`. Pass `session`
-yourself to every other tool that takes it — `context_pack`, `wiki_page_get`,
-`obligations_list`, `graph_link`, `wiki_flag_stale`, `wiki_confirm_block`,
-`session_reads_list`, `wiki_suggest`, `wiki_suggestions_list`,
-`wiki_page_write` — and, without the mod, to the four as well (Hermes
-sends no `_meta`, so it must).
+Keep the returned `session_id` and pass it as `session` to every tool that
+takes one: `inbox_next`, `inbox_wait`, `item_claim`, `item_release`,
+`context_pack`, `wiki_page_get`, `obligations_list`, `graph_link`,
+`wiki_flag_stale`, `wiki_confirm_block`, `session_reads_list`,
+`wiki_suggest`, `wiki_suggestions_list`, `wiki_page_write`. The Claude mod
+names it in its block each turn and adds it to a call that leaves it out, but
+do not lean on that: in auto mode a call the mod had to change is refused
+once and has to be sent again, with the input the refusal quotes.
 
 The SessionStart briefing (Claude Code, if present above) lists your delegated
 items, waiting inbox rows and leases. It is a summary, not the work: still
@@ -49,6 +52,11 @@ naming an item.
    A `decision_accepted` or `decision_rejected` row carries the decider's
    `payload.note`: read it before you ack. It is an instruction from the
    person who decided, and it often narrows or redirects the work.
+   A `suggestion_regenerate` row is a person asking for a new version of
+   your suggestion that went stale (its `payload`: `page_id`, `block_id`,
+   your old `proposed_md` and `reason`, and their `note`): read the page
+   again with `wiki_page_get`, and `wiki_suggest` anew against the block as
+   it is now, keeping to the note; the old one is already closed.
 2. `item_claim` the item before you touch it; a fresh claim already moves an
    unstarted item to the project's first started state (the result's
    `state`), so do not move it there yourself. When the project's workflow
@@ -132,7 +140,8 @@ which unverified block you relied on and how you checked it.
   `draft: true` when something is left open). Ferrow links the pull request
   and moves the item to review. Never merge, never push to any other branch
   or force-push, never move the item to a completed state: a person reviews
-  and merges. A repo that is not connected: commit, do not push.
+  and merges (the Claude mod puts such a move to the person, and it is
+  refused where nobody can be asked). A repo that is not connected: commit, do not push.
 - **A `pr_feedback` wake** (red checks or "changes requested" on your pull
   request): read the failing checks or the review, fix them on the same
   `ferrow/<KEY>` branch, run the checks, commit, push the branch again, and
@@ -205,7 +214,7 @@ when it answers again. Do not retry in a tight loop.
 
 | Client | `client` | `wake_method` | `session` on later calls | Tool name shown |
 |---|---|---|---|---|
-| Claude Code, plugin | `claude_code` | `mod`, or `inbox_wait` with the mod off | the mod adds it to the inbox and lease tools; pass it to the rest, and to all with the mod off | `mcp__plugin_ferrow_ferrow__<tool>` |
+| Claude Code, plugin | `claude_code` | `mod`, or `inbox_wait` with the mod off | pass it on every call; the mod names it each turn and adds it where left out, at the cost of a second try in auto mode | `mcp__plugin_ferrow_ferrow__<tool>` |
 | Claude Routine (cloud, no plugin) | `claude_code` | `routine` | pass it on every call | `mcp__ferrow__<tool>` |
 | Codex | `codex` | `inbox_wait` | Codex sends `_meta.threadId`; pass `session` anyway until that is confirmed | unknown; use the bare name |
 | Hermes | `hermes` | `hermes_webhook` or `hermes_run` when Ferrow wakes it, else `inbox_wait` | Hermes sends no `_meta`; the `ferrow_hermes` plugin adds it to the inbox and lease tools; pass it to the rest, and to all without the plugin | `mcp__ferrow__<tool>`, through tool search |
