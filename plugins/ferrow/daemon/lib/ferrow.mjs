@@ -30,7 +30,7 @@ export function ferrowClient({ url, token, client, fetch = globalThis.fetch }) {
   const headers = (extra = {}) => ({ Authorization: `Bearer ${token}`, 'X-Ferrow-Client': client, ...extra })
   let id = 0
 
-  async function mcp(name, args = {}, session) {
+  async function rpc(method, params, session) {
     const res = await fetch(`${base}/mcp/agent`, {
       method: 'POST',
       headers: headers({
@@ -38,18 +38,23 @@ export function ferrowClient({ url, token, client, fetch = globalThis.fetch }) {
         Accept: 'application/json, text/event-stream',
         ...(session ? { 'X-Ferrow-Session': session } : {}),
       }),
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     })
     const text = await res.text()
     if (!res.ok) throw new FerrowError(codeOf(text, res.status))
     const body = rpcBody(text)
     if (body.error) throw new FerrowError('mcp_error', body.error.message)
-    const out = body.result?.content?.[0]?.text ?? ''
-    if (body.result?.isError) {
+    return body.result
+  }
+
+  async function mcp(name, args = {}, session) {
+    const result = await rpc('tools/call', { name, arguments: args }, session)
+    const out = result?.content?.[0]?.text ?? ''
+    if (result?.isError) {
       const match = /^([a-z_]+):\s*([\s\S]*)$/.exec(out)
       throw match ? new FerrowError(match[1], match[2]) : new FerrowError('tool_error', out)
     }
-    if (body.result?.structuredContent !== undefined) return body.result.structuredContent
+    if (result?.structuredContent !== undefined) return result.structuredContent
     try {
       return JSON.parse(out)
     } catch {
@@ -78,5 +83,5 @@ export function ferrowClient({ url, token, client, fetch = globalThis.fetch }) {
     return JSON.parse(text).notifications ?? []
   }
 
-  return { mcp, rest, inbox }
+  return { mcp, rest, inbox, tools: async () => (await rpc('tools/list', {})).tools }
 }

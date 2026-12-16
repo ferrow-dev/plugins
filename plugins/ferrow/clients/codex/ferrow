@@ -1,0 +1,34 @@
+#!/bin/sh
+# Resolve credentials in the caller's directory, never in the skill directory.
+root=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
+. "$root/lib/credentials.sh"
+case "$1" in
+  connect|logout)
+    action=$1
+    shift
+    case "$1" in -*|*[!a-zA-Z0-9_.-]*) echo "Expected a workspace slug" >&2; exit 2 ;; esac
+    [ "$#" -le 1 ] || exit 2
+    if [ "$action" = logout ]; then
+      [ -n "$1" ] || { echo 'Specify the workspace to disconnect' >&2; exit 2; }
+      exec sh "$root/bin/ferrow-login" --client ferrow-codex --logout "$@"
+    fi
+    exec sh "$root/bin/ferrow-login" --client ferrow-codex "$@"
+    ;;
+  map) exec node "$root/clients/codex/command.mjs" map "$(ferrow_map_file "$PWD")" ;;
+esac
+ferrow_resolve "$PWD"
+if [ -n "$FERROW_DAEMON" ] && [ -n "$FERROW_AGENT_TOKEN" ]; then
+  ferrow_token=$FERROW_AGENT_TOKEN
+elif [ -z "$ferrow_token" ] && [ -n "$ferrow_envok" ]; then
+  ferrow_token=$FERROW_AGENT_TOKEN
+fi
+export FERROW_AGENT_TOKEN="$ferrow_token" FERROW_WORKSPACE="$ferrow_ws" FERROW_URL="$(ferrow_server)"
+export FERROW_REASON="$ferrow_why" FERROW_AGENT_NAME="$ferrow_agent"
+if [ "$1" = daemon ]; then
+  [ -n "$ferrow_token" ] || { echo 'Use $ferrow-connect first' >&2; exit 1; }
+  shift
+  case "$*" in ''|'--once'|'--dry-run'|'--once --dry-run') ;; *) exit 2 ;; esac
+  export FERROW_CODEX_MANAGED=1
+  exec node "$root/daemon/ferrow-daemon.mjs" --backend codex --repo "$PWD" "$@"
+fi
+exec node "$root/clients/codex/command.mjs" "$@"

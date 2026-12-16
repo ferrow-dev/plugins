@@ -1,0 +1,34 @@
+# The same hooks as hooks.json, for ~/.codex/config.toml. Use one or the
+# other, not both. Shape from https://learn.chatgpt.com/docs/hooks (read
+# 2026-10-09). Install the shim first: ../README.md, "Codex hooks (K2)".
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "~/.codex/hooks/ferrow-hook.sh SessionStart 5 codex"
+timeout = 10
+
+[[hooks.PreCompact]]
+[[hooks.PreCompact.hooks]]
+type = "command"
+command = "~/.codex/hooks/ferrow-hook.sh PreCompact 5 codex"
+timeout = 10
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "~/.codex/hooks/ferrow-hook.sh Stop 5 codex"
+timeout = 10
+
+[[hooks.PostToolUse]]
+matcher = "^(apply_patch|Edit|Write)$"
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "~/.codex/hooks/ferrow-hook.sh PostToolUse 5 codex"
+timeout = 10
+
+[[hooks.SessionEnd]]
+[[hooks.SessionEnd.hooks]]
+type = "command"
+command = "~/.codex/hooks/ferrow-hook.sh SessionEnd 1 codex"
+timeout = 2

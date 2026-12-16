@@ -1,5 +1,7 @@
 # Ferrow plugins
 
+For Codex, clone this repository and run `node plugins/ferrow/clients/codex/install.mjs`. Open a new thread and type `$ferrow-connect`. See the [Codex guide](plugins/ferrow/clients/codex/README.md).
+
 The [Ferrow](https://ferrow.dev) plugin marketplace for Claude Code.
 
 ```

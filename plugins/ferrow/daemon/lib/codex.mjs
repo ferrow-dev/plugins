@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 
 const STDERR_KEEP = 4000
 
-export function codexArgs({ cwd, thread, yolo = false, model, network = false }) {
+export function codexArgs({ cwd, thread, yolo = false, model, network = false, agentUrl }) {
   const flags = [
     '--json',
     '--skip-git-repo-check',
@@ -11,6 +11,7 @@ export function codexArgs({ cwd, thread, yolo = false, model, network = false })
     cwd,
     ...(yolo ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', 'workspace-write']),
     ...(network && !yolo ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
+    ...(agentUrl ? ['-c', `mcp_servers.ferrow_daemon={ url = ${JSON.stringify(agentUrl)}, bearer_token_env_var = "FERROW_AGENT_TOKEN", tool_timeout_sec = 90 }`] : []),
     ...(model ? ['--model', model] : []),
   ]
   return thread ? ['exec', ...flags, 'resume', thread, '-'] : ['exec', ...flags, '-']
@@ -62,21 +63,22 @@ export function parseCodexJsonl(text) {
   return reader.result()
 }
 
-export function codexBackend({ spawn = nodeSpawn, bin = 'codex', yolo = false, model } = {}) {
+export function codexBackend({ spawn = nodeSpawn, bin = 'codex', yolo = false, model, agentUrl } = {}) {
   return {
     name: 'codex',
     client: 'codex',
     presetsSession: false,
     describe: ({ cwd, clientSession }) => ({
-      command: [bin, ...codexArgs({ cwd, thread: clientSession, yolo, model })],
+      command: [bin, ...codexArgs({ cwd, thread: clientSession, yolo, model, agentUrl })],
       stdin: '<prompt>',
     }),
     run({ cwd, prompt, system, clientSession, signal, onThread, env, network = false }) {
-      const args = codexArgs({ cwd, thread: clientSession, yolo, model, network })
+      const args = codexArgs({ cwd, thread: clientSession, yolo, model, network, agentUrl })
       return new Promise(resolve => {
         const child = spawn(bin, args, { cwd, env: { ...process.env, ...env, FERROW_DAEMON: '1' }, stdio: ['pipe', 'pipe', 'pipe'] })
         child.stdin?.on('error', () => {})
-        child.stdin?.end(`${system}\n\n---\n\n${prompt}`)
+        const server = agentUrl ? 'Use the ferrow_daemon MCP server for all Ferrow calls.\n' : ''
+        child.stdin?.end(`${server}${system}\n\n---\n\n${prompt}`)
         const reader = codexReader()
         const pending = []
         let stderr = ''

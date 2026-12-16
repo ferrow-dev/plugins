@@ -1,5 +1,7 @@
 # Ferrow plugin for Claude Code
 
+For Codex see [installation and commands](clients/codex/README.md).
+
 Connects a Claude Code session to Ferrow as an agent: the Ferrow MCP server,
 the agent protocol skill, session hooks, and a mod that wakes the session when
 work lands in the agent's Ferrow inbox, shows a status band above the prompt

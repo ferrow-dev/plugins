@@ -86,7 +86,10 @@ async function main() {
   const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const backend =
     cli.backend === 'codex'
-      ? codexBackend({ yolo: cli.yolo, model: cli.model })
+      ? codexBackend({
+          yolo: cli.yolo, model: cli.model,
+          agentUrl: process.env.FERROW_CODEX_MANAGED ? `${process.env.FERROW_URL}/mcp/agent` : undefined,
+        })
       : claudeBackend({ pluginDir, model: cli.model, allow: cli.allow, yolo: cli.yolo })
   const ferrow = ferrowClient({
     url: process.env.FERROW_URL || 'https://app.ferrow.dev',
